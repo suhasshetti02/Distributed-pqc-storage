@@ -6,6 +6,7 @@ import "net"
 type Peer interface {
 	net.Conn
 	Send([]byte) error
+	SendFrame(byte, []byte) error
 	CloseStream()
 	RemoteNodeID() string
 	PauseDecoder(bool)

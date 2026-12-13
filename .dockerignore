@@ -1,4 +1,5 @@
 data/
+data_*/
 recovered_media/
 test_media/
 test_system.ps1
@@ -7,3 +8,13 @@ hydrastore
 .git/
 .vscode/
 .idea/
+*.exe
+*.log
+*.tmp
+*.pdf
+frontend/node_modules/
+frontend/dist/
+.env*
+*_network/
+backups/
+*.db*

@@ -4,97 +4,151 @@
 
 ---
 
-# Distributed-pqc-storage: Post-Quantum Secure Distributed Storage Fabric
+# Hydra-PQC 2.0: Post-Quantum Distributed Storage Fabric
 
-[![Status: Production-Ready](https://img.shields.io/badge/Status-Production--Ready-success.svg)]()
-[![Security: ML-KEM-768](https://img.shields.io/badge/Security-ML--KEM--768-blue.svg)]()
-[![Resilience: Reed-Solomon 3+2](https://img.shields.io/badge/Resilience-RS--3%2B2-orange.svg)]()
+Hydra-PQC 2.0 is an enterprise-grade, post-quantum secure distributed storage system with mathematical fault tolerance, autonomous self-healing, content-aware deduplication, adaptive policy protection, and an enterprise web management console.
 
-Distributed-pqc-storage is a zero-trust, self-healing distributed storage system designed to withstand the next generation of cryptographic and infrastructure threats. Built with Go and Docker, it provides high-availability storage with integrated **Post-Quantum Cryptography (PQC)** and autonomous **Self-Healing** capabilities.
+---
 
-## 📐 System Architecture
+## 🏛️ System Architecture
 
-```mermaid
-graph TD
-    User([API Client]) -- "1. Upload File" --> GW[Node 1: Gateway]
-    GW -- "2. RS-Shard & Encrypt" --> Mesh{Mesh Fabric}
-    Mesh -- "3. Distribute Shards" --> N1[Node 1 Storage]
-    Mesh --> N2[Node 2 Storage]
-    Mesh --> N3[Node 3 Storage]
-    Mesh --> N4[Node 4 Storage]
-    Mesh --> N5[Node 5 Storage]
+Hydra-PQC organizes independent storage nodes into an authenticated post-quantum mesh:
 
-    subgraph "Fabric Control Plane"
-        Audit[Audit Engine] -.->|Auto-Heal| Mesh
-        Gossip[Gossip Protocol] -.->|Sync Metadata| Mesh
-    end
-
-    style GW fill:#00f2fe,stroke:#333,stroke-width:2px,color:#000
-    style Mesh fill:#15171e,stroke:#00f2fe,stroke-dasharray: 5 5,color:#fff
-    style Audit fill:#00ff88,color:#000
+```
+[ Web Management Console (React / Vite) :5173 / :3000 ]
+                      │ (REST API & Server-Sent Events)
+                      ▼
+[ Node 1 (Gateway / Storage Peer) :8080 (API) / :3000 (P2P Mesh) ]
+        │                       │                       │
+        │ ML-KEM-768            │ ML-KEM-768            │ ML-KEM-768
+        ▼                       ▼                       ▼
+[ Node 2 :8081 ]        [ Node 3 :8082 ]        [ Node 4 :8083 ]
+        │                       │
+        ▼                       ▼
+[ Node 5 :8084 ]        [ Node 6 (Standby Hot Spare) :8085 ]
 ```
 
-## 🚀 Key Engineering Pillars
+---
 
-### 1. Quantum-Resistant Security
-Distributed-pqc-storage is one of the few distributed fabrics implementing **ML-KEM-768** (formerly Kyber) for peer-to-peer handshakes. This ensures that current encrypted traffic is protected against future decryption by quantum computers (Harvest Now, Decrypt Later protection).
+## 🚀 Key Implemented Features
 
-### 2. High-Availability (3+2 Reed-Solomon)
-Data is not simply "copied"—it is mathematically sharded. Using a 3+2 erasure coding scheme, every file is split into 3 data shards and 2 parity shards.
-*   **40% Fault Tolerance**: The system survives the simultaneous failure of any 2 nodes with zero data loss.
-*   **Mathematical Reconstruction**: Lost shards are regenerated in real-time using finite field arithmetic.
+1. **Post-Quantum Secure Transport (FIPS 203 ML-KEM-768):**
+   - Mutual quantum-safe key exchange across all inter-node TCP streams.
+   - Independent HKDF session key derivation and AES-256-GCM record protection.
+   - Pre-shared cluster key authentication (HMAC-SHA256) preventing MITM and spoofing.
+   - Nonce-based replay protection and strict frame size enforcement (64 MiB max).
 
-### 3. Autonomous Self-Healing
-A background **Fabric Audit Engine** constantly monitors mesh health. If a node goes offline, the mesh automatically:
-1.  Detects missing shards.
-2.  Reconstructs them from surviving peers.
-3.  Re-distributes them to healthy nodes to restore 100% redundancy.
+2. **Advanced Erasure Coding & Storage Policies:**
+   - Reed-Solomon schemes: RS(3+2), RS(4+2), RS(3+1).
+   - Multi-way replication: `replication-2`, `replication-3`, and `single`.
+   - Streaming chunking pipeline with bounded memory footprint during upload/download.
 
-### 4. Storage Efficiency (CAS)
-Native **Content-Aware Storage (CAS)** deduplicates files at the gateway level. If two users upload the same file under different names, Distributed-pqc-storage stores only one set of shards, significantly reducing infrastructure costs.
+3. **Storage Pools, Provisioning & Tiering:**
+   - Logical pools with thin/thick provisioning and soft/hard quota enforcement.
+   - Three-tier storage hierarchy: `HOT`, `WARM`, and `COLD` with access frequency demotion.
+
+4. **Hot Spare Recovery & Autonomous Scrubbing:**
+   - Dedicated standby hot spare (`node6`) with automatic and on-demand reconstruction.
+   - Background cryptographic scrubber continuously verifying local and remote shard CIDs.
+
+5. **Snapshots, File Versioning & Independent Backup:**
+   - Immutable point-in-time cluster snapshots and object version rollbacks.
+   - Garbage collector reference tracking protecting historical versions and snapshots.
+   - Isolated backup engine (full/incremental) with SHA-256 manifests and retention safety locks.
+
+6. **Intelligent Policy Advisor & Resilience Twin:**
+   - Rule-based policy recommender analyzing workload importance, size, and fault tolerance.
+   - Resilience lab featuring RAID vs Reed-Solomon comparison and controlled disposable drills.
+
+7. **Enterprise React Management Console:**
+   - Premium dashboard with real-time cluster topology, SSE alerts, Prometheus metrics, and full administration capabilities.
 
 ---
 
-## 📊 Verified Performance Metrics
-*Extracted from the [Performance Audit Suite](benchmark.ps1)*
+## 📋 Prerequisites
 
-| Metric | Measured Value | Analysis |
-| :--- | :--- | :--- |
-| **Encoding Latency** | **6.7s** | 10MB payload (PQC Handshake + RS-Encoding + AES-GCM) |
-| **Recovery Latency** | **5.0s** | Full reconstruction from 60% node availability |
-| **Throughput** | **1.6 MB/s** | Distributed write speed across the mesh fabric |
-| **Resilience** | **3/5 Nodes** | Quorum maintained during 2-node catastrophic failure |
+- **Go:** Version 1.24+ (Windows, Linux, or macOS)
+- **Node.js:** Version 20+ and npm 10+
+- **Docker & Docker Compose:** Optional for containerized multi-node deployment
 
 ---
 
-## 🛠️ Quick Start
+## ⚙️ Environment Configuration
 
-### Prerequisites
-*   Docker & Docker Compose
-*   PowerShell (for testing suite)
+Copy `.env.example` to `.env`:
 
-### Launch the Fabric
 ```bash
-# Spin up the 5-node mesh
-docker-compose up -d --build
+cp .env.example .env
 ```
 
-### Run the Deep Audit
+Key configuration variables:
+- `DFS_DATA_DIR`: Base directory for shards and SQLite metadata databases (default: `/data` or `./data`).
+- `DFS_MASTER_KEY`: 32-byte secret for AES-256-GCM at-rest shard encryption.
+- `DFS_CLUSTER_KEY`: Shared cluster secret for ML-KEM handshake authentication.
+- `DFS_JWT_SECRET`: Secret key for signing admin and reader session tokens.
+- `DFS_ADMIN_USERNAME` / `DFS_ADMIN_PASSWORD`: Administrator login credentials.
+- `DFS_READER_USERNAME` / `DFS_READER_PASSWORD`: Read-only user credentials.
+
+---
+
+## 💻 Startup Commands
+
+### Option A: Local Development (Recommended for quick testing)
+
+1. **Start Primary Backend Node (Node 1):**
+   ```powershell
+   $env:Path = "C:\Program Files\Go\bin;" + $env:Path
+   go run . -mode single -node-id node1 -node-addr :3001 -api :8088
+   ```
+
+2. **Start Frontend Console:**
+   ```powershell
+   cd frontend
+   npm run dev
+   ```
+   Open `http://localhost:5173` in your browser.
+
+### Option B: Docker Multi-Node Cluster
+
+1. Ensure Docker Desktop is running.
+2. Launch the 6 storage nodes and Nginx frontend:
+   ```bash
+   docker compose up -d --build
+   ```
+3. Open `http://localhost:3000` to access the console.
+
+---
+
+## 🔐 Default Authentication Credentials
+
+| Role | Username | Default Password | Permissions |
+| :--- | :--- | :--- | :--- |
+| **Admin** | `admin` | `adminpass` (or `$DFS_ADMIN_PASSWORD`) | Full read/write, policy migrations, recovery, snapshots, backups, drills |
+| **Reader** | `reader` | `readerpass` (or `$DFS_READER_PASSWORD`) | Read-only object downloads and metrics inspection |
+
+---
+
+## 🧪 Testing and Benchmarks
+
+Run the complete backend test suite:
 ```powershell
-# Verify deduplication, fault tolerance, and reconstruction
-.\test_system.ps1
+go test -v ./...
 ```
 
-### Access Command Center
-Open your browser to `http://localhost:8080` to view the **Real-Time Mesh Heatmap** and storage audit.
+Run the lightweight performance benchmark:
+```powershell
+go test -v -run TestBenchmark_ReplicationVsRS .
+```
+
+Build the frontend production bundle:
+```powershell
+cd frontend && npm run build
+```
 
 ---
 
-## 📂 Project Navigation
-*   **[ENGINEERING_DESIGN.md](DOCS/ENGINEERING_DESIGN.md)**: Deep dive into the cryptographic and mathematical architecture.
-*   **[OPERATIONS_GUIDE.md](DOCS/OPERATIONS_GUIDE.md)**: Full command reference and folder structure.
-*   **`server.go`**: Core P2P transport and Self-Healing engine.
-*   **`api_server.go`**: High-performance HTTP Gateway and Dashboard.
+## ⚠️ Known Limitations
 
----
-**Distributed-pqc-storage** — *Resilience Through Mathematics. Security Through PQC.*
+1. **Windows CGO / Race Detector:** `-race` requires GCC/MinGW on Windows. Continuous test runs verify concurrency correctness without CGO dependencies.
+2. **Cluster Node Discovery:** Static bootstrap peers are configured via CLI/Docker Compose. Dynamic discovery (e.g. mDNS/etcd) is out of current scope.
+3. **Hardware Acceleration:** AES-NI is utilized where supported by the Go runtime; dedicated quantum coprocessor hardware is not required.

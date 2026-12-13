@@ -122,48 +122,68 @@ func (s *Store) Delete(id string, key string) error {
 	return os.RemoveAll(firstPathNameWithRoot)
 }
 
+func (s *Store) atomicWrite(id string, key string, writeFn func(w io.Writer) (int64, error)) (int64, error) {
+	pathKey := s.PathTransformFunc(key)
+	pathNameWithRoot := fmt.Sprintf("%s/%s/%s", s.Root, id, pathKey.PathName)
+	if err := os.MkdirAll(pathNameWithRoot, 0755); err != nil {
+		return 0, err
+	}
+
+	fullPathWithRoot := fmt.Sprintf("%s/%s/%s", s.Root, id, pathKey.FullPath())
+	tmpFile, err := os.CreateTemp(pathNameWithRoot, ".shard-*.tmp")
+	if err != nil {
+		return 0, err
+	}
+	tmpPath := tmpFile.Name()
+
+	n, err := writeFn(tmpFile)
+	if err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
+		return n, err
+	}
+
+	if err := tmpFile.Sync(); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
+		return n, err
+	}
+
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return n, err
+	}
+
+	if err := os.Rename(tmpPath, fullPathWithRoot); err != nil {
+		_ = os.Remove(tmpPath)
+		return n, err
+	}
+
+	return n, nil
+}
+
 func (s *Store) Write(id string, key string, r io.Reader) (int64, error) {
 	return s.writeStream(id, key, r)
 }
 
-func (s *Store) openFileForWriting(id string, key string) (*os.File, error) {
-	PathKey := s.PathTransformFunc(key)
-	pathNameWithRoot := fmt.Sprintf("%s/%s/%s", s.Root, id, PathKey.PathName)
-	if err := os.MkdirAll(pathNameWithRoot, os.ModePerm); err != nil {
-		return nil, err
-	}
-
-	fullPathWithRoot := fmt.Sprintf("%s/%s/%s", s.Root, id, PathKey.FullPath())
-	return os.Create(fullPathWithRoot)
-}
-
 func (s *Store) WriteDecrypt(encKey []byte, id string, key string, r io.Reader) (int64, error) {
-	f, err := s.openFileForWriting(id, key)
-	if err != nil {
-		return 0, err
-	}
-	defer f.Close()
-	n, err := copyDecrypt(encKey, r, f)
-	return int64(n), err
+	return s.atomicWrite(id, key, func(w io.Writer) (int64, error) {
+		n, err := copyDecrypt(encKey, r, w)
+		return int64(n), err
+	})
 }
 
 func (s *Store) WriteEncrypt(encKey []byte, id string, key string, r io.Reader) (int64, error) {
-	f, err := s.openFileForWriting(id, key)
-	if err != nil {
-		return 0, err
-	}
-	defer f.Close()
-	n, err := copyEncrypt(encKey, r, f)
-	return int64(n), err
+	return s.atomicWrite(id, key, func(w io.Writer) (int64, error) {
+		n, err := copyEncrypt(encKey, r, w)
+		return int64(n), err
+	})
 }
 
 func (s *Store) writeStream(id string, key string, r io.Reader) (int64, error) {
-	f, err := s.openFileForWriting(id, key)
-	if err != nil {
-		return 0, err
-	}
-	defer f.Close()
-	return io.Copy(f, r)
+	return s.atomicWrite(id, key, func(w io.Writer) (int64, error) {
+		return io.Copy(w, r)
+	})
 }
 
 func (s *Store) Read(id string, key string) (int64, io.ReadCloser, error) {

@@ -6,6 +6,8 @@ import (
 	"io"
 )
 
+const MaxFramePayloadSize = 100 * 1024 * 1024 // 100 MB max payload cap
+
 type Decoder interface {
 	Decode(io.Reader, *RPC) error
 }
@@ -41,6 +43,9 @@ func (dec DefaultDecoder) Decode(r io.Reader, msg *RPC) error {
 	if err := binary.Read(r, binary.BigEndian, &payloadLen); err != nil {
 		return err
 	}
+	if payloadLen > MaxFramePayloadSize {
+		return io.ErrUnexpectedEOF
+	}
 	buf := make([]byte, payloadLen)
 	if _, err := io.ReadFull(r, buf); err != nil {
 		return err
@@ -48,5 +53,4 @@ func (dec DefaultDecoder) Decode(r io.Reader, msg *RPC) error {
 	msg.Payload = buf
 
 	return nil
-
 }
