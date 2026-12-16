@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -53,6 +54,7 @@ type PeerInfo struct {
 }
 
 type FileServer struct {
+	lab        *labJournal
 	operations sync.RWMutex
 	FileServerOpts
 
@@ -82,6 +84,9 @@ func NewFileServer(opts FileServerOpts) *FileServer {
 		peers:          make(map[string]*peerEntry),
 		pendingReqs:    make(map[string]*pendingRequest),
 		legacyReqs:     make(map[string][]*pendingRequest),
+	}
+	if fs.ID == "node1" && os.Getenv("HYDRA_FAULT_LAB") == "isolated" {
+		fs.lab = &labJournal{seconds: demoDelay()}
 	}
 	fs.recovery = NewRecoveryEngine(fs, opts.Meta)
 	return fs
@@ -140,6 +145,9 @@ func (s *FileServer) OnDisconnect(p p2p.Peer) {
 	// Guarantee that old connections cannot remove newer active connections!
 	if current, ok := s.peers[nodeID]; ok && current.peer == p {
 		delete(s.peers, nodeID)
+		s.lab.add(labEvent{Kind: "offline", Node: nodeID})
+		s.scheduleDemoLocked(nodeID)
+		GlobalMetrics.BroadcastEvent("node", nodeID+" disconnected")
 		log.Printf("[%s] disconnected from remote %s (conn %d)", s.ID, nodeID, current.connID)
 	}
 }
@@ -284,6 +292,16 @@ func (s *FileServer) OnPeer(p p2p.Peer) error {
 		connID:   connID,
 		lastSeen: time.Now(),
 	}
+	if !exists && s.lab != nil {
+		s.lab.add(labEvent{Kind: "online", Node: nodeID})
+		if _, ok := s.lab.pending[nodeID]; ok {
+			delete(s.lab.pending, nodeID)
+			if len(s.lab.pending) == 0 && len(s.peers) < 5 {
+				go s.performSelfHealing()
+			}
+			s.lab.add(labEvent{Kind: "cancelled", Node: nodeID})
+		}
+	}
 	s.peerLock.Unlock()
 
 	if exists && oldEntry != nil && oldEntry.peer != p {
@@ -292,6 +310,9 @@ func (s *FileServer) OnPeer(p p2p.Peer) error {
 	}
 
 	log.Printf("[%s] connected to remote %s (conn %d)", s.ID, nodeID, connID)
+	if !exists {
+		GlobalMetrics.BroadcastEvent("node", nodeID+" connected")
+	}
 
 	// Anti-entropy reconciliation when a peer joins/reconnects
 	go s.syncMetadataToPeer(p)
@@ -327,14 +348,24 @@ func (s *FileServer) loop() {
 	ticker := time.NewTicker(time.Second * 30)
 	defer ticker.Stop()
 
+	// During a rolling LAN restart the gateway may be healthy before all
+	// existing shard holders have completed their first handshake.
+	warming := os.Getenv("HYDRA_URL") != ""
+	deadline := time.Now().Add(2 * time.Minute)
 	heartbeatTicker := time.NewTicker(time.Second * 3)
 	defer heartbeatTicker.Stop()
 
 	for {
 		select {
 		case <-ticker.C:
+			if warming && time.Now().Before(deadline) {
+				continue
+			}
 			s.performSelfHealing()
 		case <-heartbeatTicker.C:
+			if warming && len(s.Peers()) >= 5 {
+				warming = false
+			}
 			s.sendHeartbeatsAndPruneStale()
 		case rpc := <-s.Transport.Consume():
 			var msg Message
@@ -364,6 +395,9 @@ func (s *FileServer) sendHeartbeatsAndPruneStale() {
 			log.Printf("[%s] Peer %s unresponsive (last seen %v ago). Pruning connection %d.", s.ID, id, now.Sub(entry.lastSeen), entry.connID)
 			stalePeers = append(stalePeers, entry)
 			delete(s.peers, id)
+			s.lab.add(labEvent{Kind: "timeout", Node: id})
+			s.scheduleDemoLocked(id)
+			GlobalMetrics.BroadcastEvent("node", id+" heartbeat timeout")
 		} else if entry.peer != nil {
 			activePeers = append(activePeers, entry.peer)
 		}
@@ -753,7 +787,7 @@ func (s *FileServer) handleMessageGetFile(from string, msg MessageGetFile) error
 // The Compose gateway coordinates repairs. Keep peer responses flowing
 // on the transport loop while the recovery worker fetches shards.
 func (s *FileServer) performSelfHealing() {
-	if s.ID != "node1" || s.Meta == nil {
+	if s.ID != "node1" || s.Meta == nil || s.demoWaiting() {
 		return
 	}
 	alive := map[string]bool{s.ID: true}
@@ -766,6 +800,32 @@ func (s *FileServer) performSelfHealing() {
 		return
 	}
 	for _, file := range files {
+		if s.lab != nil {
+			policy, err := GetProtectionPolicy(file.Policy)
+			if err != nil {
+				continue
+			}
+			parts, err := stripes(file, policy)
+			if err != nil {
+				continue
+			}
+			for _, part := range parts {
+				missing := ""
+				used := map[string]bool{}
+				for _, sh := range part.Shards {
+					if alive[sh.NodeID] {
+						used[sh.NodeID] = true
+					} else if missing == "" {
+						missing = sh.NodeID
+					}
+				}
+				if missing != "" && len(used) < len(alive) {
+					_, _ = s.recovery.TriggerRecovery(missing)
+					return
+				}
+			}
+			continue
+		}
 		for _, shard := range file.Shards {
 			if !alive[shard.NodeID] {
 				if _, err := s.recovery.TriggerRecovery(shard.NodeID); err == nil {

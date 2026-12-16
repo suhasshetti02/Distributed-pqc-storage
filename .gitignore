@@ -16,3 +16,5 @@ PROJECT_INTERVIEW_GUIDE.md
 /distributed-pqc-storage.exe
 /smoke-test.txt
 /smoke-test-downloaded.txt
+
+/scripts/__pycache__/

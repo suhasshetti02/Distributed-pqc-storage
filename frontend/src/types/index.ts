@@ -145,6 +145,7 @@ export interface StorageMetrics {
 
 export interface SecurityStatus {
   isolatedLab?: boolean
+  faultLab?: boolean
   kemProtocol: string
   recordCipher: string
   kdf: string

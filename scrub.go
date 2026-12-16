@@ -122,6 +122,7 @@ func (s *StorageScrubber) runScrub(ctx context.Context, job *ScrubResult) {
 		s.activeJob = nil
 		s.cancelFn = nil
 		s.mu.Unlock()
+		GlobalMetrics.BroadcastEvent("scrub", fmt.Sprintf("Integrity scan %s, %d missing, %d corrupt", job.Status, job.MissingShards, job.CorruptedShards))
 
 		log.Printf("[SCRUB_JOB %s] Completed in %dms. Files: %d, Shards: %d, Corrupt: %d, Missing: %d",
 			job.ID, job.DurationMs, job.FilesChecked, job.ShardsChecked, job.CorruptedShards, job.MissingShards)

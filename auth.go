@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"net/http"
 	"os"
 	"strings"
@@ -129,6 +130,7 @@ func GenerateJWT(username, role string) (string, error) {
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"jti":      uuid.NewString(),
 		"sub":      username,
 		"username": username,
 		"role":     role,
@@ -140,14 +142,24 @@ func GenerateJWT(username, role string) (string, error) {
 }
 
 func getRoleFromRequest(r *http.Request) (string, error) {
+	identity, err := verifiedIdentity(r)
+	return identity.Role, err
+}
+
+type sessionIdentity struct {
+	Username string `json:"username"`
+	Role     string `json:"role"`
+}
+
+func verifiedIdentity(r *http.Request) (sessionIdentity, error) {
 	authHeader := r.Header.Get("Authorization")
 	if authHeader == "" {
-		return "", fmt.Errorf("missing authorization header")
+		return sessionIdentity{}, fmt.Errorf("missing authorization header")
 	}
 
 	parts := strings.Split(authHeader, " ")
 	if len(parts) != 2 || parts[0] != "Bearer" {
-		return "", fmt.Errorf("invalid authorization header format")
+		return sessionIdentity{}, fmt.Errorf("invalid authorization header format")
 	}
 
 	tokenStr := parts[1]
@@ -162,31 +174,34 @@ func getRoleFromRequest(r *http.Request) (string, error) {
 	})
 
 	if err != nil {
-		return "", err
+		return sessionIdentity{}, err
 	}
 
 	if claims, ok := token.Claims.(jwt.MapClaims); ok && token.Valid {
 		// Validate expiration
-		if exp, ok := claims["exp"].(float64); ok {
+		if exp, ok := claims["exp"].(float64); !ok {
+			return sessionIdentity{}, errors.New("missing expiry")
+		} else {
 			if time.Now().Unix() > int64(exp) {
-				return "", fmt.Errorf("token expired")
+				return sessionIdentity{}, fmt.Errorf("token expired")
 			}
 		}
 
 		role, ok := claims["role"].(string)
 		if !ok || role == "" {
-			return "", fmt.Errorf("role claim not found in token")
+			return sessionIdentity{}, fmt.Errorf("role claim not found in token")
 		}
 
 		// Ensure role is a recognized role
 		if role != "admin" && role != "writer" && role != "reader" {
-			return "", fmt.Errorf("invalid role claim: %s", role)
+			return sessionIdentity{}, fmt.Errorf("invalid role claim: %s", role)
 		}
 
-		return role, nil
+		username, _ := claims["sub"].(string)
+		return sessionIdentity{Username: username, Role: role}, nil
 	}
 
-	return "", fmt.Errorf("invalid token")
+	return sessionIdentity{}, fmt.Errorf("invalid token")
 }
 
 func RoleSatisfies(userRole string, allowedRoles []string) bool {

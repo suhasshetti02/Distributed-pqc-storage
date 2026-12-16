@@ -19,6 +19,8 @@ import { api } from '../../api/client'
 import { useAuth } from '../../context/AuthContext'
 import type { FileRecord } from '../../types'
 import { StorageFabric, PieceInfo, Sheet } from './Fabric'
+import { LiveFault } from '../../pages/LiveFault'
+import { cluster, showcase } from '../../api/client'
 import { UploadPipeline } from './UploadPipeline'
 import { useFabric, bytes, label, online, type FabricData } from './model'
 function FileInspector({
@@ -179,7 +181,7 @@ export function StorageView({
   async function remove(f: FileRecord) {
     if (!confirm('Delete ' + f.key + ' from active storage?')) return
     try {
-      await api.deleteFile(f.key)
+      await api.deleteFile(f.key, f.version)
       if (selected === f.key) select('')
       await refetch()
       setNotice('Deleted ' + f.key)
@@ -206,7 +208,13 @@ export function StorageView({
     : data.files.filter((f) =>
         f.key.toLowerCase().includes(query.toLowerCase()),
       )
-  const fabric = (
+  const fabric = overview && (showcase || cluster!=='main') ? (
+    <section className="panel demo-fabric">
+      <div className="row"><h2>Storage fabric</h2><Link className="link" to="/topology">All placements →</Link></div>
+      <LiveFault selectedFile={selected} />
+      {showcase && !data.files.length && <StorageFabric data={data} selected="" select={select} inspectFile={f=>setInspect(f.key)} />}
+    </section>
+  ) : (
     <StorageFabric
       data={data}
       selected={selected}
@@ -334,7 +342,7 @@ export function StorageView({
                       >
                         <Download />
                       </button>
-                      {hasRole('writer') && (
+                      {cluster === 'main' && hasRole('writer') && (
                         <button
                           className="icon danger"
                           title="Delete"
@@ -422,19 +430,19 @@ export function StorageView({
       )}
       {overview ? (
         <>
-          <div className="split">
-            {upload}
+          {showcase ? fabric : <div className={cluster === 'main' ? 'split' : ''}>
+            {cluster === 'main' && upload}
             {fabric}
-          </div>
+          </div>}
           <div className="split lower">
             {table}
-            <Comparison policy={policy} data={data} />
+            {showcase ? upload : <Comparison policy={policy} data={data} />}
           </div>
         </>
       ) : files ? (
         <>
-          <div className="split">
-            {upload}
+          <div className={cluster === 'main' ? 'split' : ''}>
+            {cluster === 'main' && upload}
             {table}
           </div>
           {(selected || arriving) && fabric}

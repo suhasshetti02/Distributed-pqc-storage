@@ -240,11 +240,13 @@ func (s *APIServer) runTierWorker() {
 }
 
 type operationResponse struct {
+	success bool
 	http.ResponseWriter
 	metrics *StorageMetrics
 }
 
 func (w *operationResponse) WriteHeader(code int) {
+	w.success = code >= 200 && code < 300
 	if code >= 400 {
 		atomic.AddUint64(&w.metrics.FailedOpsCount, 1)
 	}

@@ -138,6 +138,7 @@ export function UploadPipeline({
     queryFn: api.getPools,
   })
   const p = data.policies.find((p) => p.name === policy)
+  const [transfer, setTransfer] = useState<AbortController>()
   const disabled =
     progress !== null ||
     !p ||
@@ -171,11 +172,13 @@ export function UploadPipeline({
     )
       return
     setDone(null)
+    const controller = new AbortController()
+    setTransfer(controller)
     setProgress(0)
     try {
       const result = await api.uploadFile(
         file,
-        { key: name, policy, pool, tier },
+        { key: name, policy, pool, tier, signal:controller.signal, version:data.files.find(f=>f.key===name)?.version },
         setProgress,
       )
       const latest = await refresh()
@@ -192,6 +195,7 @@ export function UploadPipeline({
     } catch (e) {
       notify(String(e))
     } finally {
+      setTransfer(undefined)
       setProgress(null)
     }
   }
@@ -200,6 +204,7 @@ export function UploadPipeline({
     <section className="panel upload">
       <div className="row">
         <h2>Upload file</h2>
+        {transfer && <button onClick={()=>transfer.abort()}>Cancel</button>}
         <button
           className="icon"
           aria-label="Upload settings"

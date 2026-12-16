@@ -1,8 +1,10 @@
+import { cluster } from './api/client'
 import React from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { AppLayout } from './components/layout/AppLayout'
+import { SharedDrive } from './pages/SharedDrive'
 import { Login } from './pages/Login'
 import { Dashboard } from './pages/Dashboard'
 import { Topology } from './pages/Topology'
@@ -28,18 +30,23 @@ const Performance = lazy(async () => ({ default: (await import('./pages/Performa
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
+      queryKeyHashFn: key => JSON.stringify([cluster, ...key]),
       refetchOnWindowFocus: false,
       retry: 1,
     },
   },
 })
 
-const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { isAuthenticated } = useAuth()
-  if (!isAuthenticated) {
-    return <Navigate to="/login" replace />
-  }
-  return <>{children}</>
+function Guard({ admin = false }: { admin?: boolean }) {
+  const { user } = useAuth()
+  if (!user) return <Navigate to="/login" replace />
+  if (admin) return user.role === 'admin' ? <AppLayout /> : <Navigate to="/files" replace />
+  return user.role === 'admin' ? <Navigate to="/" replace /> : <SharedDrive />
+}
+
+function SignIn() {
+  const { user } = useAuth()
+  return user ? <Navigate to="/" replace /> : <Login />
 }
 
 export function App() {
@@ -49,15 +56,9 @@ export function App() {
         <AuthProvider>
           <BrowserRouter>
             <Routes>
-              <Route path="/login" element={<Login />} />
-              <Route
-                path="/"
-                element={
-                  <ProtectedRoute>
-                    <AppLayout />
-                  </ProtectedRoute>
-                }
-              >
+              <Route path="/login" element={<SignIn />} />
+              <Route path="/files" element={<Guard />} />
+              <Route path="/" element={<Guard admin />}>
                 <Route index element={<Dashboard />} />
                 <Route path="topology" element={<Topology />} />
                 <Route path="objects" element={<ObjectExplorer />} />

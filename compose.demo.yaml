@@ -1,0 +1,7 @@
+services:
+  node1:
+    environment:
+      HYDRA_DEMO_RECOVERY_DELAY_SECONDS: "20"
+      HYDRA_SHOWCASE: "enabled"
+    labels:
+      hydra.showcase: "true"

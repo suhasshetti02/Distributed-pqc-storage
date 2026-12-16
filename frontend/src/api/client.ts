@@ -1,5 +1,6 @@
 import {
   AuthResponse,
+  User,
   NodeState,
   FileRecord,
   ProtectionPolicy,
@@ -23,7 +24,20 @@ import {
   ResilienceSimulationResult,
 } from '../types'
 
-const API_BASE = '' // Vite dev proxy redirects /v1, /metrics, /healthz to backend (see vite.config.ts → VITE_API_TARGET)
+// Each switch replaces the document, retiring all queries, uploads and streams.
+export const showcase = import.meta.env.VITE_HYDRA_SHOWCASE === '1'
+const selected = !showcase && sessionStorage.getItem('hydra_token') && sessionStorage.getItem('hydra_cluster')
+export const cluster = selected === 'one' || selected === 'two' ? selected : 'main'
+const API_BASE = cluster === 'main' ? '' : '/trials/' + cluster
+export type TrialRun = { usage?:Record<string,number>; revision?:string; preset?:string; presets?:string[]; stopped?:Record<string,string>; seconds?:number; key?:string; sha?:string; phase?:string; busy:boolean }
+export function switchCluster(id:string) {
+  sessionStorage.setItem('hydra_cluster',id)
+  location.replace('/')
+}
+window.addEventListener('pageshow', event => {
+  if (event.persisted) location.reload()
+})
+ // Vite dev proxy redirects /v1, /metrics, /healthz to backend (see vite.config.ts → VITE_API_TARGET)
 
 export class ApiError extends Error {
   status: number
@@ -35,10 +49,12 @@ export class ApiError extends Error {
 }
 
 function getAuthHeader(): Record<string, string> {
-  const token = localStorage.getItem('hydra_token')
+  const token = sessionStorage.getItem('hydra_token')
   return token ? { Authorization: `Bearer ${token}` } : {}
 }
 
+let clockOffset = 0
+export const serverTime = () => Date.now()+clockOffset
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = {
     'Content-Type': 'application/json',
@@ -46,14 +62,18 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     ...options.headers,
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(`${path.startsWith('/v1/auth/') ? '' : API_BASE}${path}`, {
     ...options,
     headers,
   })
 
-  if (res.status === 401) {
-    localStorage.removeItem('hydra_token')
-    localStorage.removeItem('hydra_user')
+  if (path==='/v1/recovery/lab' && res.ok) {
+    const date = Date.parse(res.headers.get('Date') ?? '')
+    if (Number.isFinite(date) && Math.abs(date-Date.now())>2000) clockOffset=date+500-Date.now()
+  }
+  if (res.status === 401 && path !== '/v1/auth/login') {
+    sessionStorage.removeItem('hydra_token')
+    sessionStorage.removeItem('hydra_user')
     if (!window.location.pathname.includes('/login')) {
       window.location.href = '/login'
     }
@@ -79,7 +99,36 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   return res.text() as unknown as T
 }
 
+export interface LabEvent {
+  at: string
+  due?: string
+  kind: string
+  node?: string
+  key?: string
+  cid?: string
+  stripe?: number
+  holders?: string[]
+  online?: string[]
+  inputs?: number[]
+  missing?: number[]
+  elapsed?: number
+  job?: string
+}
+
+export type SharedFile = Pick<FileRecord, 'key' | 'cid' | 'originalSize' | 'createdAt' | 'version' | 'policy'> & { availability?: string }
+
 export const api = {
+  me: () => request<User>('/v1/auth/me'),
+  demo: (action:'status'|'prepare'|'fail'|'start'|'restore',nodes='',revision='') =>
+    request<TrialRun>('/demo/'+action+(nodes?'?nodes='+nodes:''), {
+      method:action==='status'?'GET':'POST',
+      headers:action==='fail'?{'X-Demo-Confirm':revision+':'+nodes}:{}
+    }),
+  trial: (action:'status'|'prepare'|'fail'|'restore', preset?:string, seconds?:string) =>
+    request<TrialRun>('/control/'+action+(action==='fail' && preset ? '?preset='+preset+(seconds?'&seconds='+seconds:'') : ''), {method:action==='status'?'GET':'POST'}),
+  labEvents: () => request<LabEvent[]>('/v1/recovery/lab'),
+  sharedFiles: () => request<SharedFile[]>('/v1/files'),
+  network: () => request<{url:string; network:string; maxBytes:number}>('/v1/network'),
   // Authentication
   login: async (username: string, password: string): Promise<AuthResponse> => {
     return request<AuthResponse>('/v1/auth/login', {
@@ -107,6 +156,8 @@ export const api = {
   uploadFile: async (
     file: File,
     opts: {
+      version?: number
+      signal?: AbortSignal
       key?: string
       policy?: string
       pool?: string
@@ -133,11 +184,11 @@ export const api = {
       const xhr = new XMLHttpRequest()
       xhr.open('POST', `${API_BASE}/v1/files?${queryParams.toString()}`)
 
-      const token = localStorage.getItem('hydra_token')
+      const token = sessionStorage.getItem('hydra_token')
       if (token) {
         xhr.setRequestHeader('Authorization', `Bearer ${token}`)
       }
-      xhr.setRequestHeader('X-File-Key', effectiveKey)
+      xhr.setRequestHeader('X-Object-Version', String(opts.version ?? 0))
       xhr.setRequestHeader('X-Protection-Policy', effectivePolicy)
 
       if (xhr.upload && onProgress) {
@@ -153,10 +204,10 @@ export const api = {
           try {
             resolve(JSON.parse(xhr.responseText))
           } catch {
-            resolve({ key: file.name, cid: '', size: file.size, shards: 0 })
+            reject(new Error('Unknown upload result. Check files before retrying.'))
           }
         } else if (xhr.status === 401) {
-          localStorage.removeItem('hydra_token')
+          sessionStorage.removeItem('hydra_token')
           window.location.href = '/login'
           reject(new ApiError(401, 'Unauthorized'))
         } else {
@@ -170,26 +221,36 @@ export const api = {
       }
 
       xhr.onerror = () => reject(new ApiError(0, 'Network transfer failed'))
+      xhr.onabort = () => reject(new Error('Transfer cancelled. Check files before retrying.'))
+      opts.signal?.addEventListener('abort', () => xhr.abort(), {once:true})
       xhr.send(formData)
     })
   },
 
-  downloadFile: async (key: string): Promise<Blob> => {
-    const token = localStorage.getItem('hydra_token')
+  downloadFile: async (key: string, expectedCID?: string): Promise<Blob> => {
+    const token = sessionStorage.getItem('hydra_token')
     const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
 
     const res = await fetch(`${API_BASE}/v1/files/${encodeURIComponent(key)}`, {
       headers,
     })
+    if (res.status === 401) {
+      sessionStorage.removeItem('hydra_token')
+      location.replace('/login')
+    }
     if (!res.ok) {
       throw new ApiError(res.status, `Download failed: ${res.statusText}`)
+    }
+    if (expectedCID && res.headers.get('X-Content-CID') !== expectedCID) {
+      await res.body?.cancel()
+      throw new Error('This file has changed. Open the latest version.')
     }
     return res.blob()
   },
 
-  deleteFile: async (key: string): Promise<{ message: string }> => {
+  deleteFile: async (key: string, version: number): Promise<{ message: string }> => {
     return request<{ message: string }>(`/v1/files/${encodeURIComponent(key)}`, {
-      method: 'DELETE',
+      method: 'DELETE', headers: {'X-Object-Version': String(version)},
     })
   },
 
@@ -449,38 +510,48 @@ export const api = {
     onEvent: (evt: SystemEvent) => void,
     onError?: (err: any) => void
   ): (() => void) => {
-    const eventSource = new EventSource(`${API_BASE}/v1/events`)
-
-    eventSource.onmessage = (e) => {
+    const controller = new AbortController()
+    const { signal } = controller
+    let retry = 1000
+    let timer: number | undefined
+    async function listen() {
       try {
-        const parsed = JSON.parse(e.data)
-        const systemEvent: SystemEvent = {
-          id: parsed.id || `evt-${Date.now()}-${Math.random().toString(36).substring(7)}`,
-          type: parsed.type || parsed.event || 'system',
-          level: parsed.level || 'info',
-          message: parsed.message || (typeof parsed === 'string' ? parsed : JSON.stringify(parsed)),
-          timestamp: parsed.timestamp || new Date().toISOString(),
-          nodeId: parsed.nodeId,
-          data: parsed,
+        const response = await fetch(API_BASE + '/v1/events', { headers: getAuthHeader(), signal })
+        if (response.status === 401) {
+          sessionStorage.removeItem('hydra_token')
+          sessionStorage.removeItem('hydra_user')
+          location.replace('/login')
+          return
         }
-        onEvent(systemEvent)
-      } catch {
-        onEvent({
-          id: `evt-${Date.now()}`,
-          type: 'raw',
-          level: 'info',
-          message: e.data,
-          timestamp: new Date().toISOString(),
-        })
+        if (!response.ok || !response.body) throw new Error('Stream unavailable')
+        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+        let buffer = ''
+        while (!signal.aborted) {
+          const { done, value } = await reader.read()
+          if (done) break
+          buffer += value
+          const frames = buffer.split(/\r?\n\r?\n/)
+          buffer = frames.pop() ?? ''
+          for (const frame of frames) {
+            if (!frame.startsWith('data:')) continue
+            const data = JSON.parse(frame.slice(5))
+            if (data.event !== 'connected') retry = 1000
+            onEvent({id: Date.now() + '-' + Math.random(), type:data.event, message:data.message,
+              timestamp:data.timestamp ?? new Date().toISOString(), level:'info', data})
+          }
+        }
+      } catch (error) {
+        if (!signal.aborted) onError?.(error)
+      }
+      if (!signal.aborted) {
+        timer = window.setTimeout(listen, retry + Math.random()*300)
+        retry = Math.min(30000, retry*2)
       }
     }
-
-    eventSource.onerror = (err) => {
-      if (onError) onError(err)
-    }
-
+    void listen()
     return () => {
-      eventSource.close()
+      controller.abort()
+      window.clearTimeout(timer)
     }
   },
 }

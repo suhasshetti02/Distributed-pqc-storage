@@ -1,3 +1,4 @@
+import { showcase, cluster, switchCluster } from '../../api/client'
 import { useState, useRef, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowUpRight, X, ChevronRight, Server } from 'lucide-react'
@@ -188,6 +189,11 @@ export function StorageFabric({
   const [view, setView] = useState<{ node: NodeState; items: Piece[] } | null>(
     null,
   )
+  const [demo, pick] = useState('one')
+  const [enabled, enable] = useState(false)
+  useEffect(()=>{
+    if(!showcase && cluster==='main') fetch('/trials').then(r=>enable(r.status===204)).catch(()=>{})
+  },[])
   const [peers, setPeers] = useState(false)
   const grouped = data.nodes.some(
     (n) => data.pieces.filter((p) => p.shard.nodeId === n.id).length > 16,
@@ -209,6 +215,17 @@ export function StorageFabric({
           </Link>
         )}
       </div>
+      {enabled && <div className="demo-entry">
+        <select aria-label="Isolated demo" value={demo} onChange={e=>pick(e.target.value)}>
+          <option value="one">Trial One · Fail One Node</option>
+          <option value="two">Trial Two · Fail Two Nodes</option>
+        </select>
+        <button onClick={()=>{
+          sessionStorage.setItem('hydra_prepare',demo)
+          switchCluster(demo)
+        }}>Prepare Demo</button>
+        <small>Uses isolated storage</small>
+      </div>}
       {expanded && (
         <select
           aria-label="Highlight file"

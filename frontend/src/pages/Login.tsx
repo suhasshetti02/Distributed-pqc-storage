@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext'
 import { Lock, Shield, User, AlertCircle, CheckCircle2 } from 'lucide-react'
 
 export const Login: React.FC = () => {
-  const [username, setUsername] = useState('admin')
+  const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
@@ -35,7 +35,7 @@ export const Login: React.FC = () => {
             <img src="/hydra.svg" width="32" alt=""/>
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-100">HydraPQC</h1>
-          <p className="text-xs text-slate-400 mt-1">Sign in to your storage fabric</p>
+          <p className="text-xs text-slate-400 mt-1">Sign in to HydraPQC</p>
 
           <div className="flex items-center justify-center gap-2 mt-4">
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-emerald-950 text-emerald-400 border border-emerald-800/60">
@@ -67,7 +67,7 @@ export const Login: React.FC = () => {
                 required
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="admin"
+                placeholder="Username" autoComplete="username"
                 className="w-full pl-9 pr-4 py-2 bg-surface-200 border border-border rounded-lg text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 transition-colors"
               />
             </div>
@@ -80,7 +80,7 @@ export const Login: React.FC = () => {
             <div className="relative">
               <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
               <input
-                type="password"
+                type="password" autoComplete="current-password"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}

@@ -1,3 +1,5 @@
+import { showcase, cluster, switchCluster } from '../../api/client'
+import { ConnectDevice } from './ConnectDevice'
 import { useState, useEffect, useRef } from 'react'
 import { NavLink, useLocation, Link } from 'react-router-dom'
 import { ChevronDown, Menu, LogOut } from 'lucide-react'
@@ -23,6 +25,10 @@ export function Sidebar() {
       document.removeEventListener('pointerdown', close)
       document.removeEventListener('keydown', esc)
     }
+  }, [])
+  const [unified, enable] = useState(cluster !== 'main')
+  useEffect(() => {
+    if (!showcase) fetch('/trials', {cache:'no-store'}).then(r => enable(r.status === 204)).catch(()=>{})
   }, [])
   const toggle = (s: string) => set(open === s ? '' : s)
   return (
@@ -59,6 +65,15 @@ export function Sidebar() {
             )
           })}
         </nav>
+        {showcase && <b className="demo-flag">Demo mode</b>}
+        {!showcase && unified && user?.role === 'admin' && (
+          <select className={'cluster-choice '+cluster} aria-label="Storage environment"
+            value={cluster} onChange={e => switchCluster(e.target.value)}>
+            <option value="main">Main — Normal Storage</option>
+            <option value="one">Trial One — Single-Node Failure</option>
+            <option value="two">Trial Two — Two-Node Failure</option>
+          </select>
+        )}
         <div className="pop account">
           <button
             aria-label="Account"
@@ -73,6 +88,7 @@ export function Sidebar() {
               <small>
                 {user?.username} · {user?.role}
               </small>
+              {user?.role === 'admin' && cluster === 'main' && <ConnectDevice />}
               <button onClick={logout}>
                 <LogOut size={16} />
                 Sign out

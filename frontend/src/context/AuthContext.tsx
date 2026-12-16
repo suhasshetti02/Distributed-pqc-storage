@@ -16,40 +16,38 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined)
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [token, setToken] = useState<string | null>(() => {
     try {
-      const t = localStorage.getItem('hydra_token')
+      const t = sessionStorage.getItem('hydra_token')
       return t && t !== 'undefined' && t !== 'null' ? t : null
     } catch {
       return null
     }
   })
-  const [user, setUser] = useState<User | null>(() => {
-    try {
-      const saved = localStorage.getItem('hydra_user')
-      if (!saved || saved === 'undefined' || saved === 'null') return null
-      return JSON.parse(saved)
-    } catch {
-      return null
-    }
-  })
+  const [user, setUser] = useState<User | null>(null)
+  const [checking, setChecking] = useState(Boolean(token))
+  const [unavailable, setUnavailable] = useState(false)
 
   useEffect(() => {
-    if (token) {
-      localStorage.setItem('hydra_token', token)
-    } else {
-      localStorage.removeItem('hydra_token')
-    }
-  }, [token])
+    if (!token || user) return
+    let active = true
+    api.me().then(identity => {
+      if (active) setUser(identity)
+    }).catch(() => {
+      if (!active) return
+      if (sessionStorage.getItem('hydra_token')) setUnavailable(true)
+      else setToken(null)
+    }).finally(() => {
+      if (active) setChecking(false)
+    })
+    return () => { active = false }
+  }, [token, user])
 
-  useEffect(() => {
-    if (user) {
-      localStorage.setItem('hydra_user', JSON.stringify(user))
-    } else {
-      localStorage.removeItem('hydra_user')
-    }
-  }, [user])
+  if (checking) return <p className="p-8">Checking session…</p>
+  if (unavailable) return <button className="p-8" onClick={() => location.reload()}>Session check failed. Retry</button>
 
   const login = async (username: string, password: string) => {
+    sessionStorage.removeItem('hydra_cluster')
     const res = await api.login(username, password)
+    sessionStorage.setItem('hydra_token', res.token)
     setToken(res.token)
     setUser(res.user)
   }
@@ -58,8 +56,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setToken(null)
     setUser(null)
     try {
-      localStorage.removeItem('hydra_token')
-      localStorage.removeItem('hydra_user')
+      sessionStorage.removeItem('hydra_cluster')
+      sessionStorage.removeItem('hydra_token')
+      sessionStorage.removeItem('hydra_user')
     } catch {
       // ignore
     }

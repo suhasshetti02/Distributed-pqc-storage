@@ -798,3 +798,25 @@ body {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.device-panel {
+  margin: auto; width: min(360px, 94vw); max-height: 90dvh; padding: 22px;
+  background: #090b0e; color: #edf4fa; border: 1px solid #35404c;
+  border-radius: 14px; text-align: center; font-size: 15px; line-height: 1.5;
+}
+.device-panel::backdrop { background: #000b }
+.device-panel p { margin: 12px 0; overflow-wrap: anywhere }
+.device-panel svg { margin: auto }
+.fly .device-panel button { justify-content: center; background: #182531; min-height: 44px }
+
+.cluster-choice {
+  background: #061d1b; color: var(--mint); border: 1px solid #18534b;
+  padding: 10px 8px; border-radius: 10px; max-width: 254px; font-size: 13px;
+}
+.cluster-choice:not(.main) { background:#221908; color:#ffd177; border-color:#695129 }
+.cluster-choice option { background:#101114; color:white }
+.trial-bar { background:#0d0d10; padding:15px; border:1px solid var(--edge); border-radius:14px }
+.trial-bar button:disabled { opacity:.46; cursor:not-allowed }
+.trial-bar .fault-tools b { margin-right:auto }
+@media(max-width:1380px) { .cluster-choice { max-width:122px } }
+@media(max-width:560px) { .rail .wordmark { font-size:0 } .cluster-choice { max-width:108px } }

@@ -116,9 +116,9 @@ export const Recovery: React.FC = () => {
 
       {recoveryJob?.id && <div className="flow-strip" aria-label="Latest recovery workflow">
         <div><span className="flow-label">Affected node</span><strong>{recoveryJob.failedNodeId || 'Cluster scan'}</strong></div>
-        <div><span className="flow-label">Surviving data</span><strong>{recoveryJob.remainingRedundancy || 'Redundancy unavailable'}</strong><small>{recoveryJob.filesChecked} files checked</small></div>
+        <div><span className="flow-label">Last scan redundancy</span><strong>{recoveryJob.remainingRedundancy || 'Redundancy unavailable'}</strong><small>{recoveryJob.filesChecked} files checked</small></div>
         <div><span className="flow-label">Reconstruction</span><strong>{recoveryJob.shardsRebuilt} shards rebuilt</strong>{recoveryJob.status === 'in_progress' && <progress aria-label="Recovery running" />}</div>
-        <div><span className="flow-label">Destination</span><strong>{recoveryJob.spareNodeId || 'Unavailable'}</strong><small>{recoveryJob.error || recoveryJob.status.replaceAll('_',' ')}</small></div>
+        <div><span className="flow-label">Promoted spare</span><strong>{recoveryJob.spareNodeId || 'Unavailable'}</strong><small>{recoveryJob.error || recoveryJob.status.replaceAll('_',' ')}</small></div>
       </div>}
       {/* Hot Spare and Active Job Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -128,7 +128,7 @@ export const Recovery: React.FC = () => {
             <div className="flex items-center justify-between p-3 rounded-lg bg-surface-200 border border-border">
               <div>
                 <span className="text-slate-400 block text-[10px] uppercase">Designated Hot Spare</span>
-                <span className="text-sm font-bold text-cyan-400">node6 (Volume: hydra_data_node6)</span>
+                <span className="text-sm font-bold text-cyan-400">node6</span>
               </div>
               <Badge variant={spareStatus?.isSpareStandby ? 'warning' : 'success'}>
                 {!spareStatus ? 'STATUS UNAVAILABLE' : spareStatus.isSpareStandby ? 'STANDBY HOT SPARE' : 'ACTIVE IN FABRIC'}

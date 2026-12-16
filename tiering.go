@@ -127,6 +127,9 @@ func (tm *TierManager) SelectNodesForTier(targetTier StorageTier, activeNodes []
 
 // MigrateFileTier migrates a file's logical tier and relocates its shards to nodes in the target tier.
 func (tm *TierManager) MigrateFileTier(key string, targetTier StorageTier) error {
+	if tm.fs.lab != nil && (tm.fs.demoWaiting() || len(tm.fs.Peers()) < 5) {
+		return fmt.Errorf("restore demo peers before tier migration")
+	}
 	rec, err := tm.meta.GetByKey(key)
 	if err != nil {
 		return fmt.Errorf("file %q not found: %w", key, err)

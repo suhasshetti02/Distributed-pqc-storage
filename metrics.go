@@ -246,6 +246,8 @@ func (m *StorageMetrics) HandleSSE(w http.ResponseWriter, r *http.Request) {
 	ch := m.SubscribeEvents()
 	defer m.UnsubscribeEvents(ch)
 
+	controller := http.NewResponseController(w)
+	_ = controller.SetWriteDeadline(time.Now().Add(30 * time.Second))
 	// Send initial greeting
 	fmt.Fprintf(w, "data: %s\n\n", `{"event":"connected","message":"Hydra-PQC 2.0 real-time SSE stream connected"}`)
 	flusher.Flush()
@@ -258,12 +260,39 @@ func (m *StorageMetrics) HandleSSE(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case msg, ok := <-ch:
-			if !ok {
+			_ = controller.SetWriteDeadline(time.Now().Add(30 * time.Second))
+			role, err := getRoleFromRequest(r)
+			if !ok || err != nil {
 				return
+			}
+			if role != "admin" {
+				var event struct {
+					Event   string `json:"event"`
+					Message string `json:"message"`
+				}
+				if json.Unmarshal([]byte(msg), &event) != nil {
+					continue
+				}
+				switch event.Event {
+				case "upload", "delete", "node", "recovery":
+				case "change":
+					switch event.Message {
+					case "/v1/files/versions/restore", "/v1/snapshots/restore", "/v1/backups/restore", "/v1/protection/migrate":
+					default:
+						continue
+					}
+				default:
+					continue
+				}
+				msg = `{"event":"files","message":"Shared files changed"}`
 			}
 			fmt.Fprintf(w, "data: %s\n\n", msg)
 			flusher.Flush()
 		case <-ticker.C:
+			_ = controller.SetWriteDeadline(time.Now().Add(30 * time.Second))
+			if _, err := getRoleFromRequest(r); err != nil {
+				return
+			}
 			// Keepalive heartbeat
 			fmt.Fprintf(w, ": keepalive\n\n")
 			flusher.Flush()

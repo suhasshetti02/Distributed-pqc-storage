@@ -26,8 +26,8 @@ export class ErrorBoundary extends Component<Props, State> {
 
   private handleReset = () => {
     try {
-      localStorage.removeItem('hydra_token')
-      localStorage.removeItem('hydra_user')
+      sessionStorage.removeItem('hydra_token')
+      sessionStorage.removeItem('hydra_user')
     } catch {
       // ignore
     }

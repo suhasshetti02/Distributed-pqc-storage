@@ -7,7 +7,9 @@ import {
   ShieldCheck,
 } from 'lucide-react'
 
-export const workspaces = [
+import { cluster } from '../../api/client'
+
+const allWorkspaces = [
   {
     title: 'Overview',
     icon: LayoutGrid,
@@ -36,7 +38,7 @@ export const workspaces = [
       { path: '/protection', title: 'Policies' },
       { path: '/recovery', title: 'Recovery' },
       { path: '/scrubbing', title: 'Integrity' },
-      { path: '/resilience', title: 'Resilience Lab' },
+      { path: '/resilience', title: 'Fault Tolerance Lab' },
     ],
   },
   {
@@ -59,6 +61,11 @@ export const workspaces = [
     ],
   },
 ]
+
+const trialPages = new Set(['/', '/objects', '/topology', '/resilience', '/events'])
+export const workspaces = cluster === 'main' ? allWorkspaces : allWorkspaces
+  .map(group => ({...group, pages: group.pages.filter(page => trialPages.has(page.path))}))
+  .filter(group => group.pages.length > 0)
 
 export function fileSelection(path: string, search: string) {
   const file = new URLSearchParams(search).get('file')

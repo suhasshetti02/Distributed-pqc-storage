@@ -76,7 +76,7 @@ function RecoveryVisualizer() {
         }
       </button>
       <Link to="/resilience" className="link">
-        Open resilience lab ↗
+        Open Fault Tolerance Lab ↗
       </Link>
     </section>
   )

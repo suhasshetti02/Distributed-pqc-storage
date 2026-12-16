@@ -1,0 +1,7 @@
+services:
+  node1:
+    environment:
+      HYDRA_FAULT_LAB: isolated
+      HYDRA_DEMO_RECOVERY_DELAY_SECONDS: "${HYDRA_DEMO_RECOVERY_DELAY_SECONDS:-20}"
+    labels:
+      hydra.disposable: "true"

@@ -99,6 +99,9 @@ func (re *RecoveryEngine) Status() RecoveryJob {
 
 // TriggerRecovery initiates an asynchronous rebuild of missing or degraded shards.
 func (re *RecoveryEngine) TriggerRecovery(failedNode string) (*RecoveryJob, error) {
+	if re.fs.demoWaiting() {
+		return nil, fmt.Errorf("demo countdown active")
+	}
 	re.mu.Lock()
 	if re.activeJob != nil && re.activeJob.Status == RecoveryInProgress {
 		jobCopy := *re.activeJob
@@ -125,7 +128,19 @@ func (re *RecoveryEngine) TriggerRecovery(failedNode string) (*RecoveryJob, erro
 func (re *RecoveryEngine) runRecovery(job *RecoveryJob) {
 	re.fs.operations.Lock()
 	defer re.fs.operations.Unlock()
+	if re.fs.lab != nil {
+		_, back := re.fs.getPeer(job.FailedNodeID)
+		if back || re.fs.demoWaiting() {
+			re.mu.Lock()
+			re.activeJob = nil
+			re.mu.Unlock()
+			re.fs.lab.add(labEvent{Kind: "cancelled", Node: job.FailedNodeID})
+			return
+		}
+	}
 	startTime := time.Now()
+	re.fs.lab.add(labEvent{Kind: "start", Job: job.ID, Node: job.FailedNodeID})
+	GlobalMetrics.BroadcastEvent("recovery", "Repair started for "+job.FailedNodeID)
 	log.Printf("[RECOVERY_JOB %s] Started rebuild for failed node %s...", job.ID, job.FailedNodeID)
 
 	defer func() {
@@ -138,6 +153,14 @@ func (re *RecoveryEngine) runRecovery(job *RecoveryJob) {
 		re.lastJob = job
 		re.activeJob = nil
 		re.mu.Unlock()
+		kind := "finished"
+		if job.Status == RecoveryFailed {
+			kind = "failed"
+		} else if job.RemainingRedundancy == "DEGRADED" {
+			kind = "partial"
+		}
+		re.fs.lab.add(labEvent{Kind: kind, Job: job.ID, Elapsed: job.DurationMs})
+		GlobalMetrics.BroadcastEvent("recovery", fmt.Sprintf("Repair %s, %d shards rebuilt", job.Status, job.ShardsRebuilt))
 		log.Printf("[RECOVERY_JOB %s] Completed in %dms. Shards rebuilt: %d, Bytes: %d",
 			job.ID, job.DurationMs, job.ShardsRebuilt, job.BytesRebuilt)
 	}()
@@ -163,6 +186,7 @@ func (re *RecoveryEngine) runRecovery(job *RecoveryJob) {
 			spareNode = spare
 			_ = re.ActivateSpare(spare)
 			job.SpareNodeID = spare
+			re.fs.lab.add(labEvent{Kind: "activated", Node: spare, Job: job.ID})
 			break
 		}
 	}
@@ -184,7 +208,7 @@ func (re *RecoveryEngine) runRecovery(job *RecoveryJob) {
 			continue
 		}
 		changed := false
-		for _, part := range groups {
+		for stripe, part := range groups {
 			missingIndices := []int{}
 			for _, sm := range part.Shards {
 				if !alive[sm.NodeID] {
@@ -192,6 +216,10 @@ func (re *RecoveryEngine) runRecovery(job *RecoveryJob) {
 				}
 			}
 
+			if re.fs.demoWaiting() {
+				job.RemainingRedundancy = "DEGRADED"
+				return
+			}
 			if len(missingIndices) == 0 && job.FailedNodeID != "" {
 				continue
 			}
@@ -214,6 +242,24 @@ func (re *RecoveryEngine) runRecovery(job *RecoveryJob) {
 			if len(missingIndices) == 0 {
 				continue
 			}
+			event := labEvent{Kind: "decode", Job: job.ID, Missing: missingIndices}
+			if re.fs.lab != nil {
+				// Give the demo decoder exactly k verified inputs so the replay shows the actual basis.
+				for i, piece := range shards {
+					if piece == nil {
+						continue
+					}
+					if len(event.Inputs) < policy.DataShards {
+						event.Inputs = append(event.Inputs, i)
+					} else {
+						shards[i] = nil
+					}
+				}
+				if have < policy.DataShards {
+					event.Kind = "insufficient"
+				}
+				re.fs.recordStripe(part, stripe+1, event)
+			}
 			if have < policy.DataShards {
 				log.Printf("[RECOVERY_JOB] File %s has insufficient shards to reconstruct (have %d, need %d)", f.Key, have, policy.DataShards)
 				job.RemainingRedundancy = "DEGRADED"
@@ -222,6 +268,7 @@ func (re *RecoveryEngine) runRecovery(job *RecoveryJob) {
 
 			reconstructed, err := ReconstructDataWithPolicy(policy, shards, part.OriginalSize)
 			if err != nil {
+				job.RemainingRedundancy = "DEGRADED"
 				log.Printf("[RECOVERY_JOB] Reconstruct failed for %s: %v", f.Key, err)
 				continue
 			}
@@ -229,6 +276,7 @@ func (re *RecoveryEngine) runRecovery(job *RecoveryJob) {
 			// Re-encode fresh shards
 			newShards, err := EncodeDataWithPolicy(policy, reconstructed)
 			if err != nil {
+				job.RemainingRedundancy = "DEGRADED"
 				continue
 			}
 
@@ -273,7 +321,22 @@ func (re *RecoveryEngine) runRecovery(job *RecoveryJob) {
 					job.RemainingRedundancy = "DEGRADED"
 					continue
 				}
+				if re.fs.lab != nil {
+					_, online := re.fs.getPeer(targetNode)
+					_, returned := re.fs.getPeer(part.Shards[idx].NodeID)
+					if re.fs.demoWaiting() || (targetNode != re.fs.ID && !online) || (returned && !alive[part.Shards[idx].NodeID]) {
+						job.RemainingRedundancy = "DEGRADED"
+						continue
+					}
+				}
 				if err := re.fs.StoreShard(targetNode, newCID, bytes.NewReader(encData)); err == nil {
+					if re.fs.lab != nil {
+						check, err := re.fs.GetShard(targetNode, newCID)
+						if err != nil || hashKey(string(check)) != newCID {
+							job.RemainingRedundancy = "DEGRADED"
+							continue
+						}
+					}
 					newShardManifest[idx] = ShardMeta{
 						Index: idx, StripeBytes: part.Shards[idx].StripeBytes,
 						CID:    newCID,
@@ -282,6 +345,11 @@ func (re *RecoveryEngine) runRecovery(job *RecoveryJob) {
 					job.ShardsRebuilt++
 					job.BytesRebuilt += int64(len(encData))
 					repairedFile = true
+					if re.fs.lab != nil {
+						re.fs.recordStripe(part, stripe+1, labEvent{Kind: "stored", Job: job.ID, Node: targetNode, Missing: []int{idx}})
+					}
+				} else {
+					job.RemainingRedundancy = "DEGRADED"
 				}
 			}
 
@@ -291,11 +359,18 @@ func (re *RecoveryEngine) runRecovery(job *RecoveryJob) {
 			}
 		}
 		if changed {
-			job.FilesRepaired++
-			_ = re.meta.UpsertFile(f.Key, f.CID, f.OriginalSize, f.Shards)
-			if updatedRec, err := re.meta.GetByKey(f.Key); err == nil {
-				re.fs.BroadcastMetadata(updatedRec)
+			f.Version++
+			f.UpdatedAt = time.Now().UTC()
+			applied, err := re.meta.UpsertRecord(f)
+			if err != nil || !applied {
+				job.RemainingRedundancy = "DEGRADED"
+				job.Status = RecoveryFailed
+				job.Error = "Could not commit repaired manifest"
+				continue
 			}
+			job.FilesRepaired++
+			re.fs.recordPlacement(f, policy, "committed", job.ID)
+			re.fs.BroadcastMetadata(f)
 		}
 	}
 }

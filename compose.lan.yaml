@@ -1,0 +1,111 @@
+x-node: &node
+  image: ${COMPOSE_PROJECT_NAME}-storage:local
+  restart: "no"
+  env_file: ["${STATE}/storage.env"]
+  environment:
+    ENV: production
+    DFS_GATEWAY_ID: node1
+    DFS_DATA_DIR: /data
+    DFS_BACKUP_DIR: /data/backups
+    DFS_RESERVATION_DIR: /data/reservations
+    DFS_RESERVATION_LIMIT: "134217728"
+    DFS_EXPECTED_NODES: "6"
+    DFS_TIER_INTERVAL: 1m
+    DFS_MAX_UPLOAD_SIZE: ${MAX_BYTES}
+    HYDRA_PROXY: ${BRIDGE}.20
+    HYDRA_URL: ${URL}
+    HYDRA_SUBNET: ${SUBNET}
+    HYDRA_TIMEOUT: ${TIMEOUT}
+  healthcheck:
+    test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+    interval: 5s
+    timeout: 4s
+    retries: 12
+
+services:
+  node1:
+    <<: *node
+    depends_on:
+      node2: {condition: service_healthy}
+      node3: {condition: service_healthy}
+      node4: {condition: service_healthy}
+      node5: {condition: service_healthy}
+      node6: {condition: service_healthy}
+    command: >
+      -mode single -node-id node1 -node-addr :3000 -api :8080
+      -bootstrap ${BRIDGE}.12:3000,${BRIDGE}.13:3000,${BRIDGE}.14:3000,${BRIDGE}.15:3000
+    volumes: ["data1:/data"]
+    networks:
+      storage:
+        ipv4_address: ${BRIDGE}.11
+  node2:
+    <<: *node
+    command: >
+      -mode single -node-id node2 -node-addr :3000 -api :8080
+      -bootstrap ${BRIDGE}.11:3000,${BRIDGE}.13:3000,${BRIDGE}.14:3000,${BRIDGE}.15:3000
+    volumes: ["data2:/data"]
+    networks:
+      storage:
+        ipv4_address: ${BRIDGE}.12
+  node3:
+    <<: *node
+    command: >
+      -mode single -node-id node3 -node-addr :3000 -api :8080
+      -bootstrap ${BRIDGE}.11:3000,${BRIDGE}.12:3000,${BRIDGE}.14:3000,${BRIDGE}.15:3000
+    volumes: ["data3:/data"]
+    networks:
+      storage:
+        ipv4_address: ${BRIDGE}.13
+  node4:
+    <<: *node
+    command: >
+      -mode single -node-id node4 -node-addr :3000 -api :8080
+      -bootstrap ${BRIDGE}.11:3000,${BRIDGE}.12:3000,${BRIDGE}.13:3000,${BRIDGE}.15:3000
+    volumes: ["data4:/data"]
+    networks:
+      storage:
+        ipv4_address: ${BRIDGE}.14
+  node5:
+    <<: *node
+    command: >
+      -mode single -node-id node5 -node-addr :3000 -api :8080
+      -bootstrap ${BRIDGE}.11:3000,${BRIDGE}.12:3000,${BRIDGE}.13:3000,${BRIDGE}.14:3000
+    volumes: ["data5:/data"]
+    networks:
+      storage:
+        ipv4_address: ${BRIDGE}.15
+  node6:
+    <<: *node
+    command: >
+      -mode single -node-id node6 -node-addr :3000 -api :8080
+      -bootstrap ${BRIDGE}.11:3000,${BRIDGE}.12:3000,${BRIDGE}.13:3000,${BRIDGE}.14:3000,${BRIDGE}.15:3000
+    volumes: ["data6:/data"]
+    networks:
+      storage:
+        ipv4_address: ${BRIDGE}.16
+  gateway:
+    image: nginx:alpine
+    restart: "no"
+    ports: ["127.0.0.1:${PORT}:8443"]
+    volumes:
+      - "${STATE}/web:/usr/share/nginx/html:ro"
+      - "${STATE}/gateway:/etc/hydra:ro"
+      - "${STATE}/gateway/site.conf:/etc/nginx/conf.d/default.conf:ro"
+    depends_on:
+      node1:
+        condition: service_healthy
+    networks:
+      storage:
+        ipv4_address: ${BRIDGE}.20
+networks:
+  storage:
+    ipam:
+      config:
+        - subnet: ${BRIDGE}.0/24
+volumes:
+  data1:
+  data2:
+  data3:
+  data4:
+  data5:
+  data6:

@@ -11,6 +11,7 @@ import (
 	"html"
 	"io"
 	"log"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -85,72 +86,88 @@ func NewAPIServer(listenAddr string, fs *FileServer, meta *MetadataStore) *APISe
 
 func (s *APIServer) configureHTTP() {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/", s.handleRoot)
+	mux.HandleFunc("/", s.auth("admin")(s.handleRoot))
 	mux.HandleFunc("/healthz", s.handleHealthz)
 	mux.HandleFunc("/readyz", s.handleReadyz)
 	mux.HandleFunc("/v1/health", s.handleHealthz)
 	mux.HandleFunc("/v1/auth/login", s.handleLogin)
+
+	mux.HandleFunc("/v1/auth/me", func(w http.ResponseWriter, r *http.Request) {
+		identity, err := verifiedIdentity(r)
+		if err != nil {
+			writeJSON(w, 401, map[string]string{"error": "Invalid session"})
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, identity)
+	})
 
 	// File endpoints
 	mux.HandleFunc("/v1/files", s.auth("reader")(s.handleFiles))
 	mux.HandleFunc("/v1/files/", s.auth("reader", "writer")(s.handleFileByKey))
 
 	// Cluster & Topology
-	mux.HandleFunc("/v1/cluster/state", s.auth("reader", "writer", "admin")(s.handleClusterState))
-	mux.HandleFunc("/v1/cluster/nodes", s.auth("reader", "writer", "admin")(s.handleClusterNodes))
+	mux.HandleFunc("/v1/cluster/state", s.auth("admin")(s.handleClusterState))
+	mux.HandleFunc("/v1/cluster/nodes", s.auth("admin")(s.handleClusterNodes))
 
 	// Policies & Pools
-	mux.HandleFunc("/v1/policies", s.auth("reader", "writer", "admin")(s.handlePolicies))
-	mux.HandleFunc("/v1/pools", s.auth("reader")(s.handlePools))
-	mux.HandleFunc("/v1/pools/", s.auth("reader", "writer", "admin")(s.handlePoolByID))
+	mux.HandleFunc("/v1/policies", s.auth("admin")(s.handlePolicies))
+	mux.HandleFunc("/v1/pools", s.auth("admin")(s.handlePools))
+	mux.HandleFunc("/v1/pools/", s.auth("admin")(s.handlePoolByID))
 
 	// Tiers
-	mux.HandleFunc("/v1/tiers", s.auth("reader", "writer", "admin")(s.handleTiers))
+	mux.HandleFunc("/v1/tiers", s.auth("admin")(s.handleTiers))
 	mux.HandleFunc("/v1/tiers/migrate", s.auth("admin")(s.handleTierMigrate))
 
 	// Hot Spare & Recovery
-	mux.HandleFunc("/v1/spare/status", s.auth("reader", "writer", "admin")(s.handleSpareStatus))
+	mux.HandleFunc("/v1/spare/status", s.auth("admin")(s.handleSpareStatus))
 	mux.HandleFunc("/v1/spare/activate", s.auth("admin")(s.handleSpareActivate))
-	mux.HandleFunc("/v1/recovery/status", s.auth("reader", "writer", "admin")(s.handleRecoveryStatus))
+	mux.HandleFunc("/v1/recovery/lab", s.auth("admin")(s.handleLab))
+	mux.HandleFunc("/v1/recovery/delay", s.auth("admin")(s.handleDemoDelay))
+	mux.HandleFunc("/v1/recovery/prepare", s.auth("admin")(s.handlePrepareLab))
+	mux.HandleFunc("/v1/recovery/status", s.auth("admin")(s.handleRecoveryStatus))
 	mux.HandleFunc("/v1/recovery/start", s.auth("admin")(s.handleRecoveryStart))
 
 	// Scrubbing
-	mux.HandleFunc("/v1/scrub/status", s.auth("reader", "writer", "admin")(s.handleScrubStatus))
+	mux.HandleFunc("/v1/scrub/status", s.auth("admin")(s.handleScrubStatus))
 	mux.HandleFunc("/v1/scrub/start", s.auth("admin")(s.handleScrubStart))
 	mux.HandleFunc("/v1/scrub/cancel", s.auth("admin")(s.handleScrubCancel))
 
 	// Metrics & Events
-	mux.HandleFunc("/v1/metrics", s.auth("reader", "writer", "admin")(s.handleMetrics))
-	mux.HandleFunc("/metrics", s.handlePrometheus)
-	mux.HandleFunc("/v1/events", s.handleEvents)
+	mux.HandleFunc("/v1/metrics", s.auth("admin")(s.handleMetrics))
+	mux.HandleFunc("/metrics", s.auth("admin")(s.handlePrometheus))
+	mux.HandleFunc("/v1/events", s.auth("reader")(s.handleEvents))
+	mux.HandleFunc("/v1/network", s.auth("admin")(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"url": os.Getenv("HYDRA_URL"), "network": os.Getenv("HYDRA_SUBNET"), "maxBytes": s.maxUploadSize})
+	}))
 
 	// Maintenance & GC
 	mux.HandleFunc("/v1/gc", s.auth("admin")(s.handleGarbageCollect))
-	mux.HandleFunc("/v1/security/status", s.auth("reader", "writer", "admin")(s.handleSecurityStatus))
+	mux.HandleFunc("/v1/security/status", s.auth("admin")(s.handleSecurityStatus))
 
 	// Phase 4: Advisor & Optimization
-	mux.HandleFunc("/v1/advisor/recommend", s.auth("reader", "writer", "admin")(s.handleAdvisorRecommend))
-	mux.HandleFunc("/v1/optimization/recommendations", s.auth("reader", "writer", "admin")(s.handleOptimizationRecommendations))
+	mux.HandleFunc("/v1/advisor/recommend", s.auth("admin")(s.handleAdvisorRecommend))
+	mux.HandleFunc("/v1/optimization/recommendations", s.auth("admin")(s.handleOptimizationRecommendations))
 
 	// Phase 4: Adaptive Protection
 	mux.HandleFunc("/v1/protection/migrate", s.auth("admin")(s.handleProtectionMigrate))
-	mux.HandleFunc("/v1/protection/migrations", s.auth("reader", "writer", "admin")(s.handleProtectionMigrations))
+	mux.HandleFunc("/v1/protection/migrations", s.auth("admin")(s.handleProtectionMigrations))
 
 	// Phase 4: Snapshots & Versions
-	mux.HandleFunc("/v1/snapshots", s.auth("reader", "writer", "admin")(s.handleSnapshots))
+	mux.HandleFunc("/v1/snapshots", s.auth("admin")(s.handleSnapshots))
 	mux.HandleFunc("/v1/snapshots/restore", s.auth("admin")(s.handleSnapshotRestore))
-	mux.HandleFunc("/v1/files/versions", s.auth("reader", "writer", "admin")(s.handleFileVersions))
+	mux.HandleFunc("/v1/files/versions", s.auth("admin")(s.handleFileVersions))
 	mux.HandleFunc("/v1/files/versions/restore", s.auth("admin")(s.handleFileVersionRestore))
 
 	// Phase 4: Backup & Disaster Recovery
-	mux.HandleFunc("/v1/backups", s.auth("reader", "writer", "admin")(s.handleBackups))
+	mux.HandleFunc("/v1/backups", s.auth("admin")(s.handleBackups))
 	mux.HandleFunc("/v1/backups/create", s.auth("admin")(s.handleBackupCreate))
 	mux.HandleFunc("/v1/backups/verify", s.auth("admin")(s.handleBackupVerify))
 	mux.HandleFunc("/v1/backups/restore", s.auth("admin")(s.handleBackupRestore))
-	mux.HandleFunc("/v1/dr/status", s.auth("reader", "writer", "admin")(s.handleDRStatus))
+	mux.HandleFunc("/v1/dr/status", s.auth("admin")(s.handleDRStatus))
 
 	// Phase 4: Alerts
-	mux.HandleFunc("/v1/alerts", s.auth("reader", "writer", "admin")(s.handleAlerts))
+	mux.HandleFunc("/v1/alerts", s.auth("admin")(s.handleAlerts))
 	mux.HandleFunc("/v1/alerts/ack", s.auth("admin")(s.handleAlertAck))
 	mux.HandleFunc("/v1/alerts/resolve", s.auth("admin")(s.handleAlertResolve))
 
@@ -172,15 +189,26 @@ func (s *APIServer) configureHTTP() {
 			mux.ServeHTTP(w, r)
 			return
 		}
-		s.serveOperation(mux, &operationResponse{ResponseWriter: w, metrics: s.metrics}, r)
+		response := &operationResponse{ResponseWriter: w, metrics: s.metrics}
+		s.serveOperation(mux, response, r)
+		if response.success && r.Method != "GET" && r.Method != "HEAD" && r.URL.Path != "/v1/auth/login" && r.URL.Path != "/v1/advisor/recommend" && !strings.HasPrefix(r.URL.Path, "/v1/files") {
+			s.metrics.BroadcastEvent("change", r.URL.Path)
+		} else if response.success && r.URL.Path == "/v1/files/versions/restore" {
+			s.metrics.BroadcastEvent("change", r.URL.Path)
+		}
 	})
 
+	readTimeout, writeTimeout := 60*time.Second, 180*time.Second
+	if seconds, err := strconv.Atoi(os.Getenv("HYDRA_TIMEOUT")); err == nil && seconds >= 60 {
+		readTimeout = time.Duration(seconds) * time.Second
+		writeTimeout = 2 * readTimeout
+	}
 	s.httpServer = &http.Server{
 		Addr:              s.listenAddr,
 		Handler:           corsHandler,
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       60 * time.Second,
-		WriteTimeout:      180 * time.Second,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
 		IdleTimeout:       120 * time.Second,
 	}
 
@@ -273,6 +301,9 @@ func (s *APIServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 	ip := r.RemoteAddr
 	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
 		ip = host
+		if host == os.Getenv("HYDRA_PROXY") && net.ParseIP(r.Header.Get("X-Real-IP")) != nil {
+			ip = r.Header.Get("X-Real-IP")
+		}
 	}
 	if globalAuth == nil {
 		_ = initAuth()
@@ -351,6 +382,20 @@ func (s *APIServer) handleFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *APIServer) handleList(w http.ResponseWriter, r *http.Request) {
+	role, _ := getRoleFromRequest(r)
+	if role != "admin" {
+		files, err := s.meta.GetAll()
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": "Cannot list files"})
+			return
+		}
+		shared := make([]map[string]any, 0, len(files))
+		for _, f := range files {
+			shared = append(shared, map[string]any{"availability": s.fs.availability(f), "key": f.Key, "cid": f.CID, "originalSize": f.OriginalSize, "createdAt": f.CreatedAt, "version": f.Version, "policy": f.Policy})
+		}
+		writeJSON(w, 200, shared)
+		return
+	}
 	files, err := s.meta.List(100)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to fetch files"})
@@ -377,7 +422,7 @@ func (s *APIServer) handleFileByKey(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if isManifest {
-		s.handleFileManifest(w, r, key)
+		s.auth("admin")(func(w http.ResponseWriter, r *http.Request) { s.handleFileManifest(w, r, key) })(w, r)
 		return
 	}
 
@@ -422,16 +467,23 @@ func (s *APIServer) handleDownload(w http.ResponseWriter, r *http.Request, key s
 
 	verified, err := s.fs.verifiedFile(rec, policy)
 	if err != nil {
-		writeJSON(w, 503, map[string]string{"error": err.Error()})
+		s.fs.lab.add(labEvent{Kind: "readFailed", Key: key, CID: rec.CID})
+		if s.fs.lab != nil {
+			s.metrics.BroadcastEvent("verification", "Read verification failed")
+		}
+		writeJSON(w, 503, map[string]string{"error": "File transfer unavailable. Try again later."})
 		return
 	}
 	defer removeSpool(verified)
+	s.fs.lab.add(labEvent{Kind: "verified", Key: key, CID: rec.CID})
 	s.tiers.RecordFileAccess(key)
 
-	w.Header().Set("Content-Disposition", "attachment; filename=\""+key+"\"")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": key}))
 	w.Header().Set("X-Content-CID", rec.CID)
 	w.Header().Set("X-Protection-Policy", policy.Name)
-	w.Header().Set("X-Storage-Tier", rec.Tier)
+	if role, _ := getRoleFromRequest(r); role == "admin" {
+		w.Header().Set("X-Storage-Tier", rec.Tier)
+	}
 	w.Header().Set("Content-Length", strconv.FormatInt(rec.OriginalSize, 10))
 	w.WriteHeader(http.StatusOK)
 
@@ -446,6 +498,9 @@ func (s *APIServer) handleDelete(w http.ResponseWriter, r *http.Request, key str
 		return
 	}
 
+	if !checkVersion(w, r, fmt.Sprint(rec.Version)) {
+		return
+	}
 	if err := s.meta.DeleteFile(key); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to delete file: " + err.Error()})
 		return
@@ -459,6 +514,19 @@ func (s *APIServer) handleDelete(w http.ResponseWriter, r *http.Request, key str
 	go s.fs.BroadcastMetadata(rec)
 
 	writeJSON(w, http.StatusOK, map[string]string{"message": "file deleted successfully", "key": key})
+}
+
+// Called under the gateway operation lock. Zero denotes an absent live object.
+func checkVersion(w http.ResponseWriter, r *http.Request, current string) bool {
+	expected := r.Header.Get("X-Object-Version")
+	if expected == "" && (os.Getenv("HYDRA_URL") == "" || current == "0") {
+		return true
+	}
+	if current != expected {
+		writeJSON(w, 409, map[string]string{"error": "File changed. Refresh and confirm the latest version."})
+		return false
+	}
+	return true
 }
 
 func (s *APIServer) handleUpload(w http.ResponseWriter, r *http.Request) {
@@ -486,7 +554,11 @@ func (s *APIServer) handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.maxUploadSize > 0 {
-		r.Body = http.MaxBytesReader(w, r.Body, s.maxUploadSize)
+		limit := s.maxUploadSize
+		if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+			limit += 1 << 20
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 	}
 
 	var content io.Reader
@@ -506,6 +578,10 @@ func (s *APIServer) handleUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer file.Close()
+		if s.maxUploadSize > 0 && header.Size > s.maxUploadSize {
+			writeJSON(w, 413, map[string]string{"error": "File exceeds upload limit"})
+			return
+		}
 		content = file
 
 		if key == "" {
@@ -533,6 +609,21 @@ func (s *APIServer) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	role, _ := getRoleFromRequest(r)
+	if role == "writer" && (poolID != "default" || tier != "hot" || (policyName != "" && policyName != "rs-3-2")) {
+		writeJSON(w, 403, map[string]string{"error": "Custom storage settings require an administrator"})
+		return
+	}
+	current := "0"
+	if live, err := s.meta.GetByKey(key); err == nil {
+		current = fmt.Sprint(live.Version)
+		if role == "writer" {
+			poolID, tier, policyName = live.PoolID, live.Tier, live.Policy
+		}
+	}
+	if !checkVersion(w, r, current) {
+		return
+	}
 	if pool, err := s.pools.GetPool(poolID); err == nil && poolID != "default" {
 		if policyName != "" && policyName != pool.ProtectionPolicy {
 			writeJSON(w, 400, map[string]string{"error": "policy conflicts with selected pool"})
@@ -601,9 +692,12 @@ func (s *APIServer) handleUpload(w http.ResponseWriter, r *http.Request) {
 		}
 		shardManifest, _, err = s.fs.storeStripes(spoolFile, originalSize, policy, targetNodes)
 		if err != nil {
-			writeJSON(w, 503, map[string]string{"error": err.Error()})
+			writeJSON(w, 503, map[string]string{"error": "File transfer unavailable. Try again later."})
 			return
 		}
+	}
+	if r.Context().Err() != nil {
+		return
 	}
 	// 8. Commit metadata & pool records
 	now := time.Now().UTC()
@@ -635,6 +729,7 @@ func (s *APIServer) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.fs.recordPlacement(rec, policy, "placed", "")
 	s.metrics.RecordUpload(originalSize, time.Since(startTime).Milliseconds(), nil)
 	go s.fs.BroadcastMetadata(rec)
 
@@ -642,6 +737,10 @@ func (s *APIServer) handleUpload(w http.ResponseWriter, r *http.Request) {
 	if deduplicated {
 		s.metrics.RecordDeduplication(originalSize)
 		status = http.StatusOK
+	}
+	if role == "writer" {
+		writeJSON(w, status, map[string]any{"key": key, "cid": overallCID, "size": originalSize, "policy": policy.Name})
+		return
 	}
 	writeJSON(w, status, map[string]any{
 		"key":    key,
@@ -946,6 +1045,7 @@ func (s *APIServer) handleSecurityStatus(w http.ResponseWriter, r *http.Request)
 
 	peerCount := len(s.fs.Peers())
 	writeJSON(w, http.StatusOK, map[string]any{
+		"faultLab":                s.fs.lab != nil,
 		"isolatedLab":             os.Getenv("DFS_ISOLATED_LAB") == "true",
 		"kemProtocol":             "ML-KEM-768 (FIPS 203)",
 		"recordCipher":            "AES-256-GCM (256-bit key)",
